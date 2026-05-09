@@ -1,0 +1,27 @@
+The USER performed the following action:
+Show the contents of file e:\htdocs\go\email\index.php from lines 1 to 39
+File Path: `file:///e:/htdocs/go/email/index.php`
+Total Lines: 599
+Total Bytes: 39933
+Showing lines 1 to 39
+The following code has been modified to include a line number before every line, in the format: <line_number>: <original_line>. Please note that any changes targeting the original code should remove the line number, colon, and leading space.
+1: <?php
+2: // ==========================================
+3: // 1. SYSTEM CONFIGURATION & SETUP
+4: // ==========================================
+5: use PHPMailer\PHPMailer\PHPMailer;
+6: use PHPMailer\PHPMailer\Exception;
+7: use PHPMailer\PHPMailer\SMTP;
+8: 
+9: // Enable Error Reporting
+10: ini_set('display_errors', 1);
+11: error_reporting(E_ALL);
+12: 
+13: // Prevent Timeout during bulk sending
+14: if (function_exists('set_time_limit')) {
+15:     set_time_limit(300); // 5 minutes
+16: }
+17: 
+18: define('BASE_PATH', __DIR__ . '/');
+19: 
+<truncated 869 bytes>
