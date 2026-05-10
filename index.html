@@ -3,274 +3,54 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GadgetGo | Your Ultimate Tech Destination</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <title>GadgetGo | Redirecting...</title>
+    
+    <!-- Method 1: Meta Refresh (Fastest way) -->
+    <meta http-equiv="refresh" content="0;url=user/home.php">
+
     <style>
-        :root {
-            --primary-color: #007bff;
-            --secondary-color: #6c757d;
-            --dark-bg: #121212;
-            --light-text: #f4f4f4;
-            --accent-color: #00d4ff;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        }
-
         body {
             background-color: #000;
-            color: var(--light-text);
-            line-height: 1.6;
-        }
-
-        /* Navigation */
-        nav {
-            background: rgba(0, 0, 0, 0.9);
-            padding: 1rem 5%;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            position: fixed;
-            width: 100%;
-            top: 0;
-            z-index: 1000;
-            border-bottom: 1px solid #333;
-        }
-
-        .logo {
-            font-size: 1.5rem;
-            font-weight: bold;
-            color: var(--accent-color);
-            text-decoration: none;
-        }
-
-        .nav-links {
-            display: flex;
-            list-style: none;
-        }
-
-        .nav-links li {
-            margin-left: 25px;
-        }
-
-        .nav-links a {
             color: #fff;
-            text-decoration: none;
-            font-size: 0.9rem;
-            transition: color 0.3s;
-        }
-
-        .nav-links a:hover {
-            color: var(--accent-color);
-        }
-
-        /* Hero Section */
-        .hero {
-            height: 90vh;
-            background: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.6)), url('https://images.unsplash.com/photo-1616348436168-de43ad0db179?auto=format&fit=crop&q=80&w=1920');
-            background-size: cover;
-            background-position: center;
             display: flex;
-            flex-direction: column;
             justify-content: center;
             align-items: center;
+            height: 100vh;
+            margin: 0;
+            font-family: 'Segoe UI', sans-serif;
+        }
+        .loader {
             text-align: center;
-            padding-top: 60px;
         }
-
-        .hero h1 {
-            font-size: 3.5rem;
-            margin-bottom: 10px;
-            background: linear-gradient(to right, #fff, #888);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-        }
-
-        .hero p {
-            font-size: 1.2rem;
-            margin-bottom: 25px;
-            color: #ccc;
-        }
-
-        .cta-btn {
-            background: var(--primary-color);
-            color: white;
-            padding: 12px 30px;
-            text-decoration: none;
-            border-radius: 25px;
-            font-weight: bold;
-            transition: transform 0.3s;
-        }
-
-        .cta-btn:hover {
-            transform: scale(1.05);
-            background: #0056b3;
-        }
-
-        /* Product Grid */
-        .container {
-            padding: 50px 5%;
-        }
-
-        .section-title {
-            text-align: center;
-            margin-bottom: 40px;
-            font-size: 2rem;
-        }
-
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 25px;
-        }
-
-        .card {
-            background: #1a1a1a;
-            border-radius: 15px;
-            padding: 20px;
-            text-align: center;
-            transition: 0.3s;
-            border: 1px solid #333;
-        }
-
-        .card:hover {
-            border-color: var(--accent-color);
-            transform: translateY(-5px);
-        }
-
-        .card img {
-            width: 100%;
-            border-radius: 10px;
-            margin-bottom: 15px;
-        }
-
-        .card h3 {
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: #007bff;
+            animation: spin 1s linear infinite;
+            display: inline-block;
             margin-bottom: 10px;
         }
-
-        .price {
-            color: var(--accent-color);
-            font-weight: bold;
-            font-size: 1.2rem;
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
         }
-
-        /* Footer */
-        footer {
-            background: #0a0a0a;
-            padding: 40px 5%;
-            border-top: 1px solid #333;
-            margin-top: 50px;
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 30px;
-        }
-
-        .footer-box h4 {
-            margin-bottom: 15px;
-            color: var(--accent-color);
-        }
-
-        .footer-box p, .footer-box a {
-            color: #888;
-            font-size: 0.9rem;
-            text-decoration: none;
-            display: block;
-            margin-bottom: 8px;
-        }
-
-        .copyright {
-            text-align: center;
-            padding: 20px;
-            background: #000;
-            font-size: 0.8rem;
-            color: #555;
-        }
+        a { color: #007bff; text-decoration: none; }
     </style>
 </head>
 <body>
 
-    <!-- Navigation Bar -->
-    <nav>
-        <a href="https://gadgetgo.free.nf/" class="logo">GadgetGo</a>
-        <ul class="nav-links">
-            <li><a href="https://gadgetgo.free.nf/">Home</a></li>
-            <li><a href="#">Buy Phone</a></li>
-            <li><a href="#">Sell Phone</a></li>
-            <li><a href="#">Compare</a></li>
-            <li><a href="#">About</a></li>
-        </ul>
-    </nav>
-
-    <!-- Hero Section -->
-    <header class="hero">
-        <h1>iPhone 17 Pro Max</h1>
-        <p>Titanium. Power. AI. The future is here.</p>
-        <a href="https://gadgetgo.free.nf/" class="cta-btn">Order Now</a>
-    </header>
-
-    <!-- Main Content -->
-    <div class="container">
-        <h2 class="section-title">Trending Smartphones</h2>
-        <div class="grid">
-            <!-- Card 1 -->
-            <div class="card">
-                <img src="https://images.unsplash.com/photo-1611791485932-50e8999a5071?auto=format&fit=crop&q=80&w=400" alt="S24 Ultra">
-                <h3>Samsung S24 Ultra</h3>
-                <p>AI Integration & 200MP Camera</p>
-                <p class="price">$1,199</p>
-            </div>
-            <!-- Card 2 -->
-            <div class="card">
-                <img src="https://images.unsplash.com/photo-1592890288564-76628a30a657?auto=format&fit=crop&q=80&w=400" alt="Pixel 9">
-                <h3>Google Pixel 9 Pro</h3>
-                <p>Pure Android. Pure Magic.</p>
-                <p class="price">$999</p>
-            </div>
-            <!-- Card 3 -->
-            <div class="card">
-                <img src="https://images.unsplash.com/photo-1556656793-062ff987b220?auto=format&fit=crop&q=80&w=400" alt="iPhone 15">
-                <h3>iPhone 15 Pro</h3>
-                <p>Compact Titanium Design</p>
-                <p class="price">$899</p>
-            </div>
-            <!-- Card 4 -->
-            <div class="card">
-                <img src="https://images.unsplash.com/photo-1546054454-aa26e2b734c7?auto=format&fit=crop&q=80&w=400" alt="OnePlus">
-                <h3>OnePlus 12</h3>
-                <p>Smooth Beyond Belief</p>
-                <p class="price">$799</p>
-            </div>
-        </div>
+    <div class="loader">
+        <div class="spinner"></div>
+        <p>Redirecting to GadgetGo Home...</p>
+        <p><small>If you are not redirected, <a href="user/home.php">click here</a>.</small></p>
     </div>
 
-    <!-- Footer -->
-    <footer>
-        <div class="footer-box">
-            <h4>About GadgetGo</h4>
-            <p>Your one-stop destination for the latest smartphones and tech gadgetry. Buy, Sell, and Compare with ease.</p>
-        </div>
-        <div class="footer-box">
-            <h4>Quick Links</h4>
-            <a href="#">Track Order</a>
-            <a href="#">Exchange Program</a>
-            <a href="#">Privacy Policy</a>
-            <a href="#">Warranty Info</a>
-        </div>
-        <div class="footer-box">
-            <h4>Contact</h4>
-            <p><i class="fas fa-map-marker-alt"></i> Rollwala Computer Center, Ahmedabad</p>
-            <p><i class="fas fa-phone"></i> +91 7210 5050 00</p>
-            <p><i class="fas fa-envelope"></i> support@gadgetgo.com</p>
-        </div>
-    </footer>
-
-    <div class="copyright">
-        &copy; 2026 GadgetGo. Developed for high-performance tech enthusiasts.
-    </div>
+    <!-- Method 2: JavaScript Redirect (Backup) -->
+    <script type="text/javascript">
+        window.location.href = "user/home.php";
+    </script>
 
 </body>
 </html>
