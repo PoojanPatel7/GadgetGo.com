@@ -75,10 +75,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // --- REQUESTS MANAGEMENT ---
         if ($action === 'get_requests') {
             $search = isset($_POST['search']) ? $_POST['search'] : '';
+            $userId = isset($_POST['user_id']) ? intval($_POST['user_id']) : 0;
+            
             $whereClause = "WHERE 1=1";
             if (!empty($search)) {
                 $search = $conn->real_escape_string($search);
                 $whereClause .= " AND (sr.request_id LIKE '%$search%' OR u.u_name LIKE '%$search%' OR b.brand_name LIKE '%$search%' OR m.model_name LIKE '%$search%')";
+            }
+            if ($userId > 0) {
+                $whereClause .= " AND sr.user_id = $userId";
             }
 
             $sql = "SELECT sr.request_id, sr.best_price, sr.final_agreed_price, sr.logistics_status, sr.payout_status, sr.payment_method, sr.created_at,
@@ -334,6 +339,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             const fd = new FormData(); 
             fd.append('action', 'get_requests'); 
             fd.append('search', query);
+            const uid = new URLSearchParams(window.location.search).get('user_id');
+            if (uid) fd.append('user_id', uid);
             
             try {
                 const res = await fetch('', {method:'POST', body:fd}); 

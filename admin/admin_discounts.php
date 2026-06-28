@@ -9,12 +9,10 @@ if (!isset($_SESSION['admin_id'])) {
     exit();
 }
 
-// Database connection
-$conn = new mysqli('sql300.infinityfree.com', 'if0_40366701', 'V2rZOHQC5ML7yuN', 'if0_40366701_go');
-if ($conn->connect_error) {
-    die("Connection failed: " . $conn->connect_error);
+require_once 'db.php';
+if (isset($conn) && $conn instanceof mysqli) {
+    $conn->set_charset("utf8mb4");
 }
-$conn->set_charset("utf8mb4");
 
 // 2. --- CSRF TOKEN ---
 if (empty($_SESSION['csrf_token'])) {
@@ -26,8 +24,6 @@ $message = '';
 $message_type = '';
 
 // 3. --- AJAX API HANDLERS ---
-
-// --- A. GET COUPON DETAILS (for update modal) ---
 if (isset($_GET['action']) && $_GET['action'] == 'get_details') {
     header('Content-Type: application/json');
     $coupon_id = (int)$_GET['id'];
@@ -41,12 +37,10 @@ if (isset($_GET['action']) && $_GET['action'] == 'get_details') {
     exit;
 }
 
-// --- B. HANDLE ADD/UPDATE/DELETE/ACTIVATE ACTIONS (via AJAX POST) ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ob_end_clean();
     header('Content-Type: application/json');
 
-    // Verify CSRF token
     if (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token']) {
         echo json_encode(['success' => false, 'error' => 'Invalid CSRF token. Please refresh the page.']);
         exit;
@@ -65,11 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $status = $_POST['status'];
             $max_uses = (int)$_POST['max_uses'];
             $min_order_amount = floatval($_POST['min_order_amount']);
-            
-            // Nullable foreign key
             $device_id = (!empty($_POST['device_id'])) ? (int)$_POST['device_id'] : null;
 
-            // Validation
             if (empty($coupon_code) || empty($discount_type) || $discount_value <= 0 || empty($valid_from) || empty($valid_until) || empty($status)) {
                 throw new Exception("Please fill all required fields.");
             }
@@ -123,961 +114,793 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // 4. --- FULL PAGE LOAD (GET Request) ---
-
-// Fetch data for dropdowns
 $devices = $conn->query("SELECT device_id, brand, model_name FROM device ORDER BY brand, model_name")->fetch_all(MYSQLI_ASSOC);
 
-// Fetch all coupon records
-// --- FIXED SQL QUERY ---
+// Fetch ALL Coupons to be handled by JS
 $coupons_result = $conn->query("
-    SELECT dc.*, 
-           d.brand, d.model_name
+    SELECT dc.*, d.brand, d.model_name
     FROM discounts_and_coupons dc
     LEFT JOIN device d ON dc.device_id = d.device_id
     ORDER BY dc.valid_until DESC
 ");
-// --- END FIXED SQL QUERY ---
-$coupons = $coupons_result ? $coupons_result->fetch_all(MYSQLI_ASSOC) : [];
+$all_coupons = $coupons_result ? $coupons_result->fetch_all(MYSQLI_ASSOC) : [];
 
-// Check for toast message from session
-if (isset($_SESSION['toast_message'])) {
-    $message = $_SESSION['toast_message'];
-    $message_type = $_SESSION['toast_type'];
-    unset($_SESSION['toast_message'], $_SESSION['toast_type']);
-}
-
-$active_page = 'discounts';
+$active_page = 'admin_discounts';
 $admin_name = $_SESSION['admin_name'] ?? 'Administrator';
 
 $conn->close();
 ob_end_flush();
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manage Discounts - Admin</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Coupons | GadgetGo Admin</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
     <!-- Font Awesome -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Google Font: Inter -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Select2 CSS -->
-    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
-    <!-- jQuery -->
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <!-- Select2 JS -->
-    <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-    
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
+    <!-- Confetti JS -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
     <script>
-        // --- Dark Mode FOUC Prevention ---
-        if (localStorage.getItem('theme') === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { 
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'] 
+                    },
+                    colors: {
+                        apple: { 50: '#f5f5f7', 100: '#e8e8ed', 800: '#1d1d1f', 900: '#000000', blue: '#0071e3', blue_light: '#e8f0fe' }
+                    }
+                }
+            }
         }
     </script>
     <style>
-        /* --- Soft UI Theme CSS Variables --- */
-        :root {
-            --brand-primary: #5899ff;
-            --brand-primary-light: #e6f0ff;
-            --brand-green: #10b981;
-            --brand-yellow: #f59e0b;
-            --brand-red: #ef4444;
-            --brand-red-light: #fee2e2;
-            
-            --c-bg: #f0f3f8;
-            --c-surface: #ffffff;
-            --c-text: #34495e;
-            --c-text-light: #7f8c8d;
-            --c-border: #e4eaf1;
+        body { background-color: #f5f5f7; color: #1d1d1f; -webkit-font-smoothing: antialiased; }
+        
+        .animate-fade-in { animation: fadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; opacity: 0; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 
-            --shadow-soft: 5px 5px 10px #d9dce1, -5px -5px 10px #ffffff;
-            --shadow-inset: inset 2px 2px 5px #d9dce1, inset -2px -2px 5px #ffffff;
-            --shadow-modal: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-            
-            --sb-width: 280px;
-            --sb-width-collapsed: 80px;
-        }
-        
-        html.dark {
-            --brand-primary: #5899ff;
-            --brand-primary-light: #2c3a5e;
-            --brand-green: #34d399;
-            --brand-yellow: #fcd34d;
-            --brand-red: #f87171;
-            --brand-red-light: #442c2c;
+        /* --- Apple View Toggle --- */
+        .view-toggle { display: flex; background: #e8e8ed; border-radius: 99px; padding: 4px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.05); }
+        .view-btn { padding: 6px 16px; border-radius: 99px; font-size: 0.85rem; font-weight: 600; color: #86868b; transition: all 0.3s ease; cursor: pointer; }
+        .view-btn.active { background: #ffffff; color: #1d1d1f; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
 
-            --c-bg: #1a202c;
-            --c-surface: #2d3748;
-            --c-text: #e2e8f0;
-            --c-text-light: #a0aec0;
-            --c-border: #4a5568;
+        /* --- Apple Modal Styles --- */
+        .modal-overlay { opacity: 0; visibility: hidden; transition: all 0.3s ease; }
+        .modal-overlay.active { opacity: 1; visibility: visible; }
+        .modal-content { transform: translateY(100%) scale(0.95); transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease; opacity: 0; }
+        .modal-overlay.active .modal-content { transform: translateY(0) scale(1); opacity: 1; }
+        
+        #confirmModal .modal-content { transform: scale(0.9); }
+        #confirmModal.active .modal-content { transform: scale(1); }
 
-            --shadow-soft: 5px 5px 10px #141821, -5px -5px 10px #3a4659;
-            --shadow-inset: inset 2px 2px 5px #141821, inset -2px -2px 5px #3a4659;
-            --shadow-modal: 0 10px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.1);
+        /* --- Custom Ticket Shape for Modal --- */
+        .modal-ticket-shape {
+            mask-image: radial-gradient(circle at 0px 50%, transparent 16px, black 17px), radial-gradient(circle at 100% 50%, transparent 16px, black 17px);
+            mask-size: 51% 100%, 51% 100%;
+            mask-position: left, right;
+            mask-repeat: no-repeat;
+            -webkit-mask-image: -webkit-radial-gradient(circle at 0px 50%, transparent 16px, black 17px), -webkit-radial-gradient(circle at 100% 50%, transparent 16px, black 17px);
+            -webkit-mask-size: 51% 100%, 51% 100%;
+            -webkit-mask-position: left, right;
+            -webkit-mask-repeat: no-repeat;
         }
-        /* --- End Variables --- */
 
-        /* --- Base Styles --- */
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { 
-            font-family: 'Inter', sans-serif; 
-            background: var(--c-bg); 
-            color: var(--c-text); 
-            transition: background-color 0.3s ease, color 0.3s ease;
-        }
-        h1, h2, h3 { font-weight: 600; color: var(--c-text); }
-        
-        /* --- Layout --- */
-        .admin-main {
-            padding-left: var(--sb-width);
-            padding-top: 1.5rem;
-            padding-right: 1.5rem;
-            padding-bottom: 1.5rem;
-            min-height: 100vh;
-            transition: padding-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-        .main-content {
-            display: grid;
-            grid-template-columns: 1fr; /* Single column layout */
-            gap: 1.5rem;
-        }
-        .table-card {
-            background: var(--c-surface); 
-            border-radius: 16px; 
-            box-shadow: var(--shadow-soft); 
-            border: 1px solid var(--c-border);
-            padding: 1.5rem;
-            transition: all 0.3s ease;
-            align-self: flex-start;
-        }
-        
-        /* --- Mobile Toggle & Overlay --- */
-        .mobile-menu-toggle {
-            display: none; position: fixed; top: 1rem; left: 1rem; z-index: 1060;
-            background: var(--c-surface); color: var(--c-text);
-            border: 1px solid var(--c-border); box-shadow: var(--shadow-soft);
-            width: 44px; height: 44px; border-radius: 10px;
-            font-size: 1.25rem; cursor: pointer; transition: all 0.3s ease;
-            align-items: center; justify-content: center;
-        }
-        .mobile-menu-toggle:hover {
-            color: var(--brand-primary); background: var(--brand-primary-light);
-        }
-        .sidebar-overlay {
-            display: none; position: fixed; inset: 0;
-            background: rgba(30, 40, 60, 0.5); backdrop-filter: blur(4px);
-            z-index: 1040; opacity: 0;
-            transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-        .sidebar-overlay.show { display: block; opacity: 1; }
-
-        /* --- Form Styles (inside modal) --- */
-        .form-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 1rem;
-        }
-        .form-group { margin-bottom: 1.25rem; }
-        .form-group.col-span-2 { grid-column: span 2 / span 2; }
-        .form-label { 
-            display: block; font-weight: 500; font-size: 0.875rem; 
-            margin-bottom: 0.5rem; color: var(--c-text-light); 
-        }
-        .form-input, .form-select {
-            width: 100%; padding: 0.75rem 1rem;
-            border-radius: 10px; border: 1px solid var(--c-border);
-            background: var(--c-bg); color: var(--c-text);
-            font-weight: 500; font-size: 0.9rem;
-            transition: all 0.3s ease;
-        }
-        .form-input:focus, .form-select:focus {
-            outline: none; border-color: var(--brand-primary);
-            background: var(--c-surface);
-            box-shadow: 0 0 0 3px var(--brand-primary-light);
-        }
-        
-        /* Select2 Specific Styles */
-        /* Apply to modals */
-        .modal-box .select2-container .select2-selection--single {
-            height: calc(1.5em + 1.5rem + 2px); /* Match form-input height */
-            border-radius: 10px; border: 1px solid var(--c-border);
-            background: var(--c-bg);
-            transition: all 0.3s ease;
-        }
-        .modal-box .select2-container--default .select2-selection--single .select2-selection__rendered {
-            color: var(--c-text); font-weight: 500; font-size: 0.9rem;
-            line-height: calc(1.5em + 1.5rem);
-            padding-left: 1rem;
-        }
-        .modal-box .select2-container--default .select2-selection--single .select2-selection__arrow {
-            height: calc(1.5em + 1.5rem);
-            right: 0.75rem;
-        }
-        /* Dropdown styles */
-        .select2-dropdown {
-            border: 1px solid var(--c-border); border-radius: 10px;
-            background: var(--c-surface); box-shadow: var(--shadow-soft);
-            z-index: 1080; /* Ensure dropdown is on top */
-        }
-        .select2-search--dropdown .select2-search__field {
-             border-radius: 8px; border: 1px solid var(--c-border);
-             background: var(--c-bg); color: var(--c-text);
-        }
-        .select2-results__option--highlighted { background: var(--brand-primary-light); color: var(--brand-primary); }
-        
-        /* Dark mode for Select2 */
-        html.dark .modal-box .select2-container--default .select2-selection--single,
-        html.dark .select2-dropdown,
-        html.dark .select2-search--dropdown .select2-search__field {
-            background: var(--c-bg);
-            color: var(--c-text);
-            border-color: var(--c-border);
-        }
-        html.dark .modal-box .select2-container--default .select2-selection--single .select2-selection__rendered {
-            color: var(--c-text);
-        }
-        
-        /* --- Admin Buttons --- */
-        .admin-btn { 
-            padding: 0.75rem 1.25rem; border-radius: 10px; 
-            text-align: center; transition: all 0.3s ease; 
-            font-weight: 600; font-size: 0.9rem;
-            display: flex; align-items: center; justify-content: center; 
-            gap: 0.5rem; border: 1px solid transparent;
-            cursor: pointer; box-shadow: var(--shadow-soft);
-            background: var(--c-surface); color: var(--c-text);
-        }
-        .admin-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px -2px rgba(0,0,0,0.1);
-        }
-        html.dark .admin-btn:hover { box-shadow: 0 4px 12px -2px rgba(0,0,0,0.3); }
-        .admin-btn:active { transform: translateY(0); box-shadow: var(--shadow-inset); }
-        .admin-btn-green { background: var(--brand-green); color: white; border-color: var(--brand-green); }
-        .admin-btn-green:hover { background: #059669; }
-        .admin-btn-yellow { background: var(--brand-yellow); color: white; border-color: var(--brand-yellow); }
-        .admin-btn-yellow:hover { background: #d97706; }
-        .admin-btn-red { background: var(--brand-red); color: white; border-color: var(--brand-red); }
-        .admin-btn-red:hover { background: #dc2626; }
-        .admin-btn-light {
-            background: var(--c-surface); color: var(--c-text-light);
-            border: 1px solid var(--c-border);
-        }
-        .admin-btn-light:hover { background: var(--c-bg); color: var(--c-text); }
-        
-        /* --- Table Card --- */
-        .table-header {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 1.5rem;
-            gap: 1rem;
-        }
-        .table-header h2 { font-size: 1.25rem; margin: 0; }
-        .header-actions {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-        }
-        
-        /* Table Styles */
-        .data-table-wrapper { overflow-x: auto; }
-        .data-table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        .data-table th, .data-table td {
-            padding: 0.85rem 1rem;
-            text-align: left;
-            border-bottom: 1px solid var(--c-border);
-            color: var(--c-text);
-            font-size: 0.875rem;
-            white-space: nowrap;
-        }
-        .data-table td:nth-child(2), .data-table td:nth-child(8) {
-            white-space: normal; /* Allow code and target to wrap */
-        }
-        .data-table th {
-            font-weight: 600;
-            font-size: 0.75rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: var(--c-text-light);
-            background: var(--c-bg);
-            position: sticky;
-            top: 0;
-        }
-        .data-table tr:last-child td { border-bottom: none; }
-        .data-table tr:hover { background: var(--c-bg); }
-        
-        .status-tag {
-            padding: 0.25rem 0.6rem;
+        /* --- Coupon Ticket Design (Grid View) --- */
+        .coupon-ticket {
+            background: #ffffff;
             border-radius: 20px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            text-transform: capitalize;
-        }
-        .status-tag.active { background: var(--brand-primary-light); color: #065f46; }
-        html.dark .status-tag.active { background: #064e3b; color: #6ee7b7; }
-        .status-tag.inactive { background: var(--brand-red-light); color: #b91c1c; }
-        html.dark .status-tag.inactive { background: #450a0a; color: #f87171; }
-        
-        .action-buttons { display: flex; gap: 0.5rem; }
-        .action-btn {
-            padding: 0.5rem;
-            border-radius: 8px;
-            font-size: 0.8rem;
-            width: 34px; height: 34px;
-            border: 1px solid var(--c-border);
-            background: var(--c-surface);
-            color: var(--c-text-light);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.05);
+            display: flex;
+            position: relative;
+            overflow: hidden;
+            border: 1px solid rgba(0,0,0,0.04);
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s ease;
             cursor: pointer;
-            transition: all 0.3s ease;
         }
-        .action-btn:hover.edit-btn { background: var(--brand-primary-light); color: var(--brand-primary); border-color: var(--brand-primary-light); }
-        .action-btn:hover.delete-btn { background: var(--brand-red-light); color: var(--brand-red); border-color: var(--brand-red-light); }
-        
-        /* --- Toast Notification --- */
-        .toast-notification { 
-            position: fixed; bottom: 20px; right: 20px;
-            transform: translateX(120%); 
-            background-color: var(--c-surface); color: var(--c-text); 
-            padding: 1rem 1.5rem; border-radius: 12px; 
-            box-shadow: var(--shadow-soft);
-            border: 1px solid var(--c-border);
-            z-index: 2000; 
-            transition: all 0.4s cubic-bezier(0.68, -0.55, 0.27, 1.55); 
-            font-weight: 500; display: flex; 
-            align-items: center; gap: 10px; 
-            max-width: 90vw;
-        }
-        .toast-notification.show { transform: translateX(0); }
-        .toast-notification.error { 
-            background-color: var(--brand-red); color: white; 
-            border-color: var(--brand-red);
-            box-shadow: 0 4px 12px -2px rgba(239, 68, 68, 0.5);
-        }
-        .toast-notification.success { 
-            background-color: var(--brand-green); color: white; 
-            border-color: var(--brand-green);
-            box-shadow: 0 4px 12px -2px rgba(16, 185, 129, 0.5);
+        .coupon-ticket:hover {
+            transform: translateY(-5px) scale(1.01);
+            box-shadow: 0 15px 40px rgba(0,113,227,0.15);
         }
         
-        /* --- Custom Modals --- */
-        .modal-overlay {
-            position: fixed;
-            inset: 0;
-            background-color: rgba(30, 40, 60, 0.5);
-            backdrop-filter: blur(4px);
-            z-index: 1070;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 1rem;
-            opacity: 0;
-            visibility: hidden;
-            transition: opacity 0.3s ease, visibility 0.3s ease;
+        .coupon-divider {
+            position: relative;
+            width: 0;
+            border-left: 2px dashed #e8e8ed;
+            margin: 16px 0;
         }
-        .modal-overlay.show {
-            opacity: 1;
-            visibility: visible;
-        }
-        .modal-box {
-            background: var(--c-surface);
-            border-radius: 16px;
-            padding: 1.5rem;
-            width: 100%;
-            max-width: 600px; /* Larger modal for form */
-            box-shadow: var(--shadow-modal);
-            border: 1px solid var(--c-border);
-            transform: scale(0.95);
-            transition: transform 0.3s ease;
-            max-height: 90vh; /* Added for scroll */
-            overflow-y: auto; /* Added for scroll */
-        }
-        .modal-overlay.show .modal-box {
-            transform: scale(1);
-        }
-        .modal-header {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            margin-bottom: 0.75rem;
-        }
-        .modal-header .icon {
-            width: 40px;
-            height: 40px;
+        .coupon-divider::before, .coupon-divider::after {
+            content: '';
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            background-color: #f5f5f7;
             border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.2rem;
-            flex-shrink: 0;
+            left: -11px;
+            box-shadow: inset 0px 4px 6px -2px rgba(0,0,0,0.05);
         }
-        .modal-header .icon.add { background: var(--brand-primary-light); color: var(--brand-primary); } /* Changed icon color */
-        .modal-header .icon.update { background: var(--brand-primary-light); color: var(--brand-primary); }
-        .modal-header .icon.delete { background: var(--brand-red-light); color: var(--brand-red); }
-        
-        .modal-header h3 {
-            font-size: 1.125rem;
-            color: var(--c-text);
-        }
-        .modal-body p {
-            font-size: 0.9rem;
-            color: var(--c-text-light);
-            line-height: 1.5;
-            margin-bottom: 1.5rem;
-        }
-        .modal-actions {
-            display: flex;
-            gap: 0.75rem;
-            justify-content: flex-end;
-            margin-top: 1.5rem;
-            padding-top: 1.5rem;
-            border-top: 1px solid var(--c-border);
-        }
-        
-        /* --- Responsive --- */
-        @media (max-width: 1200px) { /* Tablet breakpoint */
-            .admin-main { padding-left: var(--sb-width-collapsed); }
-        }
+        .coupon-divider::before { top: -26px; }
+        .coupon-divider::after { bottom: -26px; box-shadow: inset 0px -4px 6px -2px rgba(0,0,0,0.05); }
 
-        @media (max-width: 767px) { /* Mobile breakpoint */
-            .admin-main {
-                padding-left: 0; padding-right: 0;
-                padding-top: 5rem; /* Space for fixed button */
-            }
-            .mobile-menu-toggle { display: flex; } /* Show hamburger */
-            
-            .table-card {
-                border-radius: 0; border-left: none; border-right: none;
-            }
-            .header-bar { flex-direction: column; align-items: stretch; }
-            .form-grid { grid-template-columns: 1fr; } /* Stack form fields */
-            .form-grid .col-span-2 { grid-column: span 1; }
-            
-            /* Mobile Table Stacking */
-            .data-table thead {
-                display: none; /* Hide table headers */
-            }
-            .data-table tr {
-                display: block;
-                border: 1px solid var(--c-border);
-                border-radius: 12px;
-                margin-bottom: 1rem;
-                box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-                background: var(--c-surface);
-            }
-            .data-table td {
-                display: block;
-                text-align: right; /* Value on the right */
-                position: relative;
-                padding-left: 50%; /* Space for the label */
-                white-space: normal;
-                border-bottom: 1px dashed var(--c-border);
-            }
-            .data-table tr:hover { background: var(--c-surface); }
-            .data-table tr:last-child td { border-bottom: 1px dashed var(--c-border); }
-            .data-table td:last-child { border-bottom: none; }
-            
-            .data-table td::before {
-                content: attr(data-label); /* Use data-label for the heading */
-                position: absolute;
-                left: 1rem;
-                text-align: left;
-                font-weight: 600;
-                font-size: 0.75rem;
-                text-transform: uppercase;
-                letter-spacing: 0.05em;
-                color: var(--c-text-light);
-            }
-            .data-table td.actions-cell {
-                padding-left: 1rem;
-                text-align: left;
-            }
-            .data-table td.actions-cell::before {
-                display: none;
-            }
-        }
+        .coupon-active { border-left: 6px solid #0071e3; }
+        .coupon-inactive { border-left: 6px solid #e8e8ed; opacity: 0.7; }
+
+        /* --- Pagination Buttons --- */
+        .page-btn { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 0.85rem; color: #86868b; transition: all 0.2s ease; cursor: pointer; border: 1px solid transparent; }
+        .page-btn:hover:not(:disabled) { background: #e8e8ed; color: #1d1d1f; }
+        .page-btn.active { background: #0071e3; color: #ffffff; box-shadow: 0 4px 12px rgba(0,113,227,0.3); border-color: #0071e3; }
+        .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        /* --- Custom Table Styling --- */
+        .apple-table th { letter-spacing: 0.05em; border-bottom: 1px solid rgba(0,0,0,0.06); }
+        .apple-table tr { border-bottom: 1px solid rgba(0,0,0,0.04); transition: background-color 0.2s; }
+        .apple-table tr:hover { background-color: rgba(0,113,227,0.02); }
+        .apple-table tr:last-child { border-bottom: none; }
     </style>
 </head>
-<body>
-    
-<div class="admin-wrapper">
+<body class="flex min-h-screen relative">
 
-    <!-- ==== Admin Sidebar ==== -->
+    <!-- Sidebar -->
     <?php include 'admin_sidebar.php'; ?>
 
-    <!-- ==== Mobile Sidebar Overlay ==== -->
-    <div class="sidebar-overlay" id="sidebarOverlay"></div>
-
-    <!-- ==== NEW Mobile Menu Toggle Button ==== -->
-    <button class="mobile-menu-toggle" id="mobileMenuToggle" aria-label="Toggle Menu">
-        <i class="fas fa-bars"></i>
-    </button>
-
-    <!-- ==== Main Content Area ==== -->
-    <main class="admin-main">
-    
-        <h1 style="font-size: 1.75rem; font-weight: 700; margin-bottom: 1.5rem;">
-            Manage Discounts & Coupons
-        </h1>
-
-        <div class="main-content">
+    <!-- Main Content -->
+    <div class="flex-1 ml-0 lg:ml-[280px] p-6 lg:p-10 w-full overflow-x-hidden transition-all duration-300 flex flex-col">
         
-            <div class="table-card">
-                <div class="table-header">
-                    <h2>All Coupons</h2>
-                    <div class="header-actions">
-                        <button class="admin-btn admin-btn-yellow" onclick="showActivateModal()">
-                            <i class="fas fa-check-circle"></i> Activate All
-                        </button>
-                        <button class="admin-btn admin-btn-light" onclick="showDeactivateModal()">
-                            <i class="fas fa-times-circle"></i> Deactivate All
-                        </button>
-                        <button class="admin-btn admin-btn-green" onclick="showAddModal()">
-                            <i class="fas fa-plus"></i> Add New Coupon
-                        </button>
+        <!-- Header -->
+        <header class="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-10 animate-fade-in gap-6 relative z-[150]">
+            <button onclick="window.toggleAdminSidebar && window.toggleAdminSidebar()" class="lg:hidden absolute top-0 right-0 bg-white w-10 h-10 rounded-full flex items-center justify-center text-slate-500 hover:text-apple-blue shadow-sm border border-slate-100">
+                <i class="fas fa-bars"></i>
+            </button>
+            
+            <div>
+                <h1 class="text-3xl font-bold tracking-tight text-apple-900 mb-1">Discounts & Promos</h1>
+                <p class="text-slate-500 font-medium text-sm">Manage and track your digital coupons.</p>
+            </div>
+            
+            <div class="flex flex-col sm:flex-row items-center gap-4 w-full xl:w-auto relative">
+                
+                <!-- Search with Autocomplete -->
+                <div class="relative w-full sm:w-64" id="searchContainer">
+                    <i class="fas fa-search absolute left-4 top-1/2 transform -translate-y-1/2 text-slate-400"></i>
+                    <input type="text" id="searchInput" placeholder="Search codes..." class="w-full bg-white border border-slate-200 text-sm rounded-full pl-10 pr-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-apple-blue focus:border-transparent shadow-sm transition-all" autocomplete="off">
+                    
+                    <!-- Autocomplete Dropdown -->
+                    <div id="searchSuggestions" class="absolute left-0 top-full mt-2 w-full bg-white/95 backdrop-blur-xl border border-slate-100 rounded-2xl shadow-xl overflow-hidden z-[100] opacity-0 invisible transform -translate-y-2 transition-all duration-200 max-h-[300px] overflow-y-auto">
+                        <!-- Suggestions injected here -->
                     </div>
                 </div>
-                
-                <div class="data-table-wrapper">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th>Status</th>
-                                <th>Coupon Code</th>
-                                <th>Type</th>
-                                <th>Value</th>
-                                <th>Min. Order</th>
-                                <th>Uses</th>
-                                <th>Valid Until</th>
-                                <th>Target</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php if (!empty($coupons)): ?>
-                                <?php foreach ($coupons as $coupon): 
-                                    // --- FIXED: Logic to display target name ---
-                                    $target = 'Global';
-                                    if ($coupon['device_id'] && $coupon['brand'] && $coupon['model_name']) {
-                                        $target = 'Device: ' . $coupon['brand'] . ' ' . $coupon['model_name'];
-                                    }
-                                    // --- END FIX ---
-                                ?>
-                                <tr>
-                                    <td data-label="Status">
-                                        <span class="status-tag <?php echo $coupon['status'] == 'active' ? 'active' : 'inactive'; ?>">
-                                            <?php echo htmlspecialchars($coupon['status']); ?>
-                                        </span>
-                                    </td>
-                                    <td data-label="Code"><strong><?php echo htmlspecialchars($coupon['coupon_code']); ?></strong></td>
-                                    <td data-label="Type"><?php echo htmlspecialchars(ucfirst($coupon['discount_type'])); ?></td>
-                                    <td data-label="Value"><?php echo $coupon['discount_type'] == 'percentage' ? $coupon['discount_value'] . '%' : '₹' . number_format($coupon['discount_value'], 2); ?></td>
-                                    <td data-label="Min. Order"><?php echo '₹' . number_format($coupon['min_order_amount'], 2); ?></td>
-                                    <td data-label="Uses"><?php echo $coupon['uses_count']; ?> / <?php echo $coupon['max_uses'] > 0 ? $coupon['max_uses'] : '∞'; ?></td>
-                                    <td data-label="Valid Until"><?php echo htmlspecialchars(date('M d, Y', strtotime($coupon['valid_until']))); ?></td>
-                                    <td data-label="Target"><?php echo htmlspecialchars($target); ?></td>
-                                    <td data-label="Actions" class="actions-cell">
-                                        <div class="action-buttons">
-                                            <button class="action-btn edit-btn" onclick="showUpdateModal(<?php echo $coupon['coupon_id']; ?>)" title="Edit">
-                                                <i class="fas fa-pencil-alt"></i>
-                                            </button>
-                                            <button class="action-btn delete-btn" onclick="showDeleteModal(<?php echo $coupon['coupon_id']; ?>, '<?php echo htmlspecialchars(addslashes($coupon['coupon_code'])); ?>')" title="Delete">
-                                                <i class="fas fa-trash"></i>
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                                <?php endforeach; ?>
-                            <?php else: ?>
-                                <tr>
-                                    <td colspan="9" style="text-align: center; padding: 2rem; color: var(--c-text-light);">
-                                        No coupons found.
-                                    </td>
-                                </tr>
-                            <?php endif; ?>
-                        </tbody>
-                    </table>
+
+                <!-- View Toggle -->
+                <div class="view-toggle">
+                    <button class="view-btn active" id="btnGrid" onclick="setView('grid')"><i class="fas fa-th-large mr-1"></i> Grid</button>
+                    <button class="view-btn" id="btnTable" onclick="setView('table')"><i class="fas fa-list mr-1"></i> Table</button>
                 </div>
+
+                <div class="flex gap-3 ml-0 sm:ml-2">
+                    <button onclick="showActivateModal()" class="w-10 h-10 sm:w-auto sm:h-auto sm:px-5 sm:py-2.5 rounded-full bg-white border border-slate-200 text-sm font-semibold text-slate-600 shadow-sm hover:shadow-md transition-all flex items-center justify-center" title="Activate All">
+                        <i class="fas fa-check-circle text-emerald-500 sm:mr-1"></i> <span class="hidden sm:inline">Activate All</span>
+                    </button>
+                    <button onclick="showDeactivateModal()" class="w-10 h-10 sm:w-auto sm:h-auto sm:px-5 sm:py-2.5 rounded-full bg-white border border-slate-200 text-sm font-semibold text-slate-600 shadow-sm hover:shadow-md transition-all flex items-center justify-center" title="Deactivate All">
+                        <i class="fas fa-times-circle text-rose-500 sm:mr-1"></i> <span class="hidden sm:inline">Deactivate All</span>
+                    </button>
+                    <button onclick="showAddModal()" class="w-10 h-10 sm:w-auto sm:h-auto sm:px-6 sm:py-2.5 rounded-full bg-apple-blue text-white text-sm font-bold shadow-md hover:shadow-lg hover:bg-blue-600 transition-all active:scale-95 flex items-center justify-center" title="New Coupon">
+                        <i class="fas fa-plus sm:mr-2"></i> <span class="hidden sm:inline">New Coupon</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Dynamic Container for Grid or Table -->
+        <div id="couponsContainer" class="animate-fade-in flex-1">
+            <!-- Content injected by JS -->
+        </div>
+
+        <!-- Pagination Controls -->
+        <div class="flex flex-col sm:flex-row justify-between items-center mt-10 border-t border-slate-200 pt-6 animate-fade-in pb-10">
+            <span class="text-sm text-slate-500 font-medium mb-4 sm:mb-0" id="paginationInfo">Showing 0 of 0</span>
+            <div class="flex gap-2" id="paginationControls">
+                <!-- Pagination Buttons injected here -->
             </div>
         </div>
-    </main>
-</div>
-
-    <!-- ==== Toast Notification ==== -->
-    <div id="toastNotification" class="toast-notification">
-        <i class="fas fa-info-circle" id="toastIcon"></i>
-        <span id="toastMessage"></span>
+        
     </div>
 
-    <!-- ==== Add/Update Modal ==== -->
-    <div class="modal-overlay" id="couponModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <span class="icon update"><i class="fas fa-pencil-alt"></i></span>
-                <h3 id="modalTitle">Add New Coupon</h3>
-            </div>
-            <form id="couponForm">
-                <input type="hidden" name="action" id="formAction" value="add_coupon">
-                <input type="hidden" name="coupon_id" id="coupon_id" value="">
-                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
-                
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label for="coupon_code" class="form-label">Coupon Code <span style="color:var(--brand-red)">*</span></label>
-                        <input type="text" name="coupon_code" id="coupon_code" class="form-input" required>
+    <!-- ==== Add/Update Coupon Modal (Ticket Styled) ==== -->
+    <div id="couponModal" class="modal-overlay fixed inset-0 z-[1000] flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-sm">
+        <div class="modal-content w-full max-w-2xl bg-white shadow-2xl flex flex-col relative border border-slate-100 modal-ticket-shape overflow-hidden" style="border-radius: 24px;">
+            
+            <!-- Modal Header -->
+            <div class="flex justify-between items-center p-6 border-b-2 border-dashed border-slate-200 bg-slate-50">
+                <div class="flex items-center gap-3">
+                    <div id="modalIcon" class="w-12 h-12 rounded-xl bg-indigo-100 text-indigo-500 flex items-center justify-center text-xl shadow-inner"><i class="fas fa-ticket-alt"></i></div>
+                    <div>
+                        <h2 class="text-2xl font-black text-apple-900 tracking-tight" id="modalTitle">Create Coupon</h2>
+                        <p class="text-xs font-semibold text-slate-400 uppercase tracking-widest mt-1">Digital Ticket</p>
                     </div>
-                    <div class="form-group">
-                        <label for="discount_type" class="form-label">Discount Type <span style="color:var(--brand-red)">*</span></label>
-                        <select name="discount_type" id="discount_type" class="form-select" required>
-                            <option value="percentage">Percentage</option>
-                            <option value="fixed">Fixed Amount</option>
+                </div>
+                <button onclick="closeModal('couponModal')" class="w-10 h-10 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center hover:bg-slate-300 transition-colors shadow-sm">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            
+            <!-- Modal Body -->
+            <div class="p-6 md:p-8 overflow-y-auto max-h-[70vh]">
+                <form id="couponForm">
+                    <input type="hidden" name="action" id="formAction" value="add_coupon">
+                    <input type="hidden" name="coupon_id" id="coupon_id" value="">
+                    <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                    
+                    <!-- Code & Status -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Promo Code <span class="text-rose-500">*</span></label>
+                            <input type="text" name="coupon_code" id="coupon_code" class="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-3 font-mono font-bold text-indigo-600 text-lg uppercase focus:outline-none focus:border-indigo-400 focus:bg-white transition-all shadow-inner" placeholder="e.g. SUMMER50" required>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Status <span class="text-rose-500">*</span></label>
+                            <select name="status" id="status" class="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-3 font-bold text-slate-700 focus:outline-none focus:border-apple-blue focus:bg-white transition-all appearance-none cursor-pointer shadow-inner" required>
+                                <option value="active">Active (Live)</option>
+                                <option value="inactive">Inactive (Disabled)</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <!-- Value & Type -->
+                    <div class="bg-indigo-50/50 p-6 rounded-2xl border-2 border-indigo-100/50 mb-6">
+                        <label class="block text-xs font-bold text-indigo-400 uppercase tracking-wide mb-4"><i class="fas fa-tag mr-1"></i> Discount Details</label>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-500 mb-1">Type <span class="text-rose-500">*</span></label>
+                                <select name="discount_type" id="discount_type" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 font-bold text-slate-700 focus:outline-none focus:border-indigo-400 transition-all appearance-none cursor-pointer" required>
+                                    <option value="fixed">Fixed Amount (₹)</option>
+                                    <option value="percentage">Percentage (%)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-500 mb-1">Value <span class="text-rose-500">*</span></label>
+                                <input type="number" name="discount_value" id="discount_value" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 font-black text-apple-900 focus:outline-none focus:border-indigo-400 transition-all" step="0.01" min="0" placeholder="e.g. 500" required>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-500 mb-1">Min. Order Amount (₹)</label>
+                                <input type="number" name="min_order_amount" id="min_order_amount" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 font-bold text-slate-700 focus:outline-none focus:border-indigo-400 transition-all" step="0.01" min="0" value="0">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold text-slate-500 mb-1">Max Uses (0 = ∞)</label>
+                                <input type="number" name="max_uses" id="max_uses" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-2.5 font-bold text-slate-700 focus:outline-none focus:border-indigo-400 transition-all" min="0" value="0">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Target Device -->
+                    <div class="mb-6">
+                        <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Target Product</label>
+                        <select name="device_id" id="device_id" class="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-3 font-bold text-slate-700 focus:outline-none focus:border-apple-blue focus:bg-white transition-all appearance-none cursor-pointer shadow-inner">
+                            <option value="">🎯 Global (Applies to all products)</option>
+                            <?php foreach ($devices as $device): ?>
+                                <option value="<?php echo $device['device_id']; ?>">
+                                    📱 <?php echo htmlspecialchars($device['brand'] . ' ' . $device['model_name']); ?>
+                                </option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
-                </div>
-                <div class="form-group">
-                    <label for="discount_value" class="form-label">Value (e.g., 10 for 10% or 100 for ₹100) <span style="color:var(--brand-red)">*</span></label>
-                    <input type="number" name="discount_value" id="discount_value" class="form-input" step="0.01" min="0" required>
-                </div>
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label for="valid_from" class="form-label">Valid From <span style="color:var(--brand-red)">*</span></label>
-                        <input type="date" name="valid_from" id="valid_from" class="form-input" required>
+
+                    <!-- Dates -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-2">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2"><i class="far fa-calendar-check mr-1"></i> Valid From <span class="text-rose-500">*</span></label>
+                            <input type="date" name="valid_from" id="valid_from" class="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-3 font-bold text-slate-700 focus:outline-none focus:border-apple-blue focus:bg-white transition-all cursor-pointer shadow-inner" required>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2"><i class="far fa-calendar-times mr-1"></i> Valid Until <span class="text-rose-500">*</span></label>
+                            <input type="date" name="valid_until" id="valid_until" class="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-3 font-bold text-slate-700 focus:outline-none focus:border-apple-blue focus:bg-white transition-all cursor-pointer shadow-inner" required>
+                        </div>
                     </div>
-                    <div class="form-group">
-                        <label for="valid_until" class="form-label">Valid Until <span style="color:var(--brand-red)">*</span></label>
-                        <input type="date" name="valid_until" id="valid_until" class="form-input" required>
-                    </div>
-                </div>
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label for="max_uses" class="form-label">Max Uses (0 for unlimited)</label>
-                        <input type="number" name="max_uses" id="max_uses" class="form-input" min="0" value="0">
-                    </div>
-                    <div class="form-group">
-                        <label for="min_order_amount" class="form-label">Min. Order Amount (₹)</label>
-                        <input type="number" name="min_order_amount" id="min_order_amount" class="form-input" step="0.01" min="0" value="0">
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label for="status" class="form-label">Status <span style="color:var(--brand-red)">*</span></label>
-                    <select name="status" id="status" class="form-select" required>
-                        <option value="active">Active</option>
-                        <option value="inactive">Inactive</option>
-                    </select>
+                </form>
+            </div>
+            
+            <!-- Modal Footer -->
+            <div class="p-6 bg-slate-50 border-t-2 border-dashed border-slate-200 flex justify-between items-center">
+                <!-- Delete Button Container (Only visible when editing) -->
+                <div id="deleteBtnContainer">
+                    <button type="button" class="px-4 py-2 rounded-xl text-rose-500 font-bold hover:bg-rose-100 transition-colors flex items-center hidden" id="modalDeleteBtn">
+                        <i class="fas fa-trash-alt mr-2"></i> Delete
+                    </button>
                 </div>
                 
-                <hr style="border-color: var(--c-border); margin: 1.5rem 0;">
-
-                <div class="form-group col-span-2">
-                    <label for="device_id" class="form-label">Apply to Specific Device (Optional)</label>
-                    <select name="device_id" id="device_id" class="form-select" style="width: 100%;">
-                        <option value="">-- Global (All Products) --</option>
-                        <?php foreach ($devices as $device): ?>
-                            <option value="<?php echo $device['device_id']; ?>">
-                                <?php echo htmlspecialchars($device['brand'] . ' ' . $device['model_name']); ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
+                <div class="flex gap-3">
+                    <button type="button" class="px-6 py-2.5 rounded-full font-bold text-slate-500 hover:bg-slate-200 transition-colors" onclick="closeModal('couponModal')">Cancel</button>
+                    <button type="submit" form="couponForm" class="px-6 py-2.5 rounded-full bg-apple-900 text-white font-black tracking-wide shadow-lg hover:bg-black transition-all active:scale-95 flex items-center" id="modalSubmitBtn">
+                        <i class="fas fa-save mr-2"></i> Save Ticket
+                    </button>
                 </div>
-
-                <div class="modal-actions">
-                    <button type="button" class="admin-btn admin-btn-light" onclick="closeModal('couponModal')">Cancel</button>
-                    <button type="submit" class="admin-btn admin-btn-green" id="modalSubmitBtn">Add Coupon</button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- ==== Generic Delete Modal ==== -->
-    <div class="modal-overlay" id="deleteModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <span class="icon delete"><i class="fas fa-exclamation-triangle"></i></span>
-                <h3>Confirm Deletion</h3>
-            </div>
-            <div class="modal-body">
-                <p id="deleteModalText">Are you sure you want to delete this item? This action cannot be undone.</p>
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="admin-btn admin-btn-light" onclick="closeModal('deleteModal')">Cancel</button>
-                <button type="button" class="admin-btn admin-btn-red" id="modalConfirmDeleteBtn">Yes, Delete</button>
             </div>
         </div>
     </div>
 
-    <!-- ==== Activate All Modal ==== -->
-    <div class="modal-overlay" id="activateModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <span class="icon update" style="background: var(--brand-primary-light); color: var(--brand-green);"><i class="fas fa-check-circle"></i></span>
-                <h3>Activate All Coupons</h3>
-            </div>
-            <div class="modal-body">
-                <p>Are you sure you want to activate all valid coupons? This will not affect expired coupons.</p>
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="admin-btn admin-btn-light" onclick="closeModal('activateModal')">Cancel</button>
-                <button type="button" class="admin-btn admin-btn-green" id="modalConfirmActivateBtn">Yes, Activate</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- ==== Deactivate All Modal ==== -->
-    <div class="modal-overlay" id="deactivateModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <span class="icon delete"><i class="fas fa-times-circle"></i></span>
-                <h3>Deactivate All Coupons</h3>
-            </div>
-            <div class="modal-body">
-                <p>Are you sure you want to deactivate ALL coupons? This will make them unusable until reactivated.</p>
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="admin-btn admin-btn-light" onclick="closeModal('deactivateModal')">Cancel</button>
-                <button type="button" class="admin-btn admin-btn-red" id="modalConfirmDeactivateBtn">Yes, Deactivate</button>
-            </div>
-        </div>
-    </div>
-
-    <script>
-        let toastTimeout; 
-        let couponIdToDelete = null;
-
-        // --- Modal Control ---
-        function showModal(modalId) {
-            document.getElementById(modalId).classList.add('show');
-        }
-        function closeModal(modalId) {
-            document.getElementById(modalId).classList.remove('show');
-        }
-        
-        // --- Mobile sidebar toggle script ---
-        document.addEventListener('DOMContentLoaded', () => {
-            const sidebar = document.getElementById('adminSidebar');
-            const toggleButton = document.getElementById('mobileMenuToggle');
-            const overlay = document.getElementById('sidebarOverlay');
-
-            if (toggleButton && sidebar && overlay) {
-                const toggleSidebar = () => {
-                    sidebar.classList.toggle('show');
-                    overlay.classList.toggle('show');
-                    toggleButton.style.display = sidebar.classList.contains('show') ? 'none' : 'flex';
-                };
-                toggleButton.addEventListener('click', toggleSidebar);
-                overlay.addEventListener('click', toggleSidebar);
-            }
+    <!-- ==== Custom Confirm Modal ==== -->
+    <div id="confirmModal" class="modal-overlay fixed inset-0 z-[2000] flex items-center justify-center p-4 bg-black/40 backdrop-blur-md">
+        <div class="modal-content w-full max-w-sm bg-white rounded-3xl shadow-2xl p-6 text-center border border-slate-100">
+            <div id="confirmIcon" class="w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center text-3xl"></div>
+            <h3 class="text-xl font-bold text-apple-900 mb-2" id="confirmTitle">Confirm Action</h3>
+            <p class="text-sm text-slate-500 mb-8 leading-relaxed" id="confirmMessage">Are you sure?</p>
             
-            // --- Show Toast on Page Load (if session message exists) ---
-            <?php if (!empty($message)): ?>
-                showToast("<?php echo addslashes($message); ?>", "<?php echo $message_type; ?>" === "error");
-            <?php endif; ?>
+            <div class="flex flex-col gap-3">
+                <button id="confirmBtnAction" class="w-full py-3 rounded-xl font-bold text-white shadow-md transition-all active:scale-95">Confirm</button>
+                <button onclick="closeModal('confirmModal')" class="w-full py-3 rounded-xl font-bold text-slate-500 hover:bg-slate-100 transition-colors">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Advanced JS Engine -->
+    <script>
+        const allCoupons = <?php echo json_encode($all_coupons); ?>;
+        let filteredCoupons = [...allCoupons];
+        let currentPage = 1;
+        const itemsPerPage = 20;
+        let currentView = 'grid'; // 'grid' or 'table'
+        let currentAction = null;
+
+        // --- Initialization ---
+        document.addEventListener('DOMContentLoaded', () => {
+            renderPage();
+            setupSearch();
         });
 
-        // --- jQuery Select2 & AJAX ---
-        $(document).ready(function() {
+        // --- View Toggling ---
+        function setView(view) {
+            currentView = view;
+            document.getElementById('btnGrid').classList.toggle('active', view === 'grid');
+            document.getElementById('btnTable').classList.toggle('active', view === 'table');
+            renderPage();
+        }
+
+        // --- Rendering Logic ---
+        function renderPage() {
+            const container = document.getElementById('couponsContainer');
             
-            // --- Form Submission (AJAX) ---
-            $('#couponForm').on('submit', function(e) {
-                e.preventDefault();
-                const formData = $(this).serialize();
-                const submitBtn = $('#modalSubmitBtn');
-                submitBtn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Saving...');
+            if (filteredCoupons.length === 0) {
+                container.innerHTML = `
+                    <div class="py-20 flex flex-col items-center justify-center bg-white rounded-3xl border border-slate-100 shadow-sm">
+                        <i class="fas fa-ticket-alt text-5xl text-slate-200 mb-4"></i>
+                        <h3 class="text-xl font-bold text-slate-500">No Coupons Found</h3>
+                        <p class="text-sm text-slate-400 mt-2">Try adjusting your search criteria or create a new coupon.</p>
+                        <button onclick="showAddModal()" class="mt-6 px-6 py-2.5 rounded-full bg-apple-blue text-white font-bold shadow-md hover:bg-blue-600 transition-colors">Create Coupon</button>
+                    </div>`;
+                updatePagination();
+                return;
+            }
+
+            // Calculate pagination bounds
+            const totalPages = Math.ceil(filteredCoupons.length / itemsPerPage);
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
+            
+            const startIdx = (currentPage - 1) * itemsPerPage;
+            const endIdx = startIdx + itemsPerPage;
+            const pageData = filteredCoupons.slice(startIdx, endIdx);
+
+            if (currentView === 'grid') {
+                renderGrid(container, pageData);
+            } else {
+                renderTable(container, pageData);
+            }
+
+            updatePagination();
+        }
+
+        function formatDisplayValues(coupon) {
+            const target = (coupon.device_id && coupon.brand && coupon.model_name) 
+                ? `${coupon.brand} ${coupon.model_name}` 
+                : 'Global Store';
+            const isActive = coupon.status === 'active';
+            const valText = coupon.discount_type === 'percentage' 
+                ? `${coupon.discount_value}%` 
+                : `₹${parseFloat(coupon.discount_value).toLocaleString()}`;
+            const usesText = `${coupon.uses_count} / ${(coupon.max_uses > 0 ? coupon.max_uses : '∞')}`;
+            const escapedCode = coupon.coupon_code.replace(/'/g, "\\'");
+            return { target, isActive, valText, usesText, escapedCode };
+        }
+
+        function renderGrid(container, data) {
+            let html = '<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">';
+            
+            data.forEach(coupon => {
+                const { target, isActive, valText, usesText, escapedCode } = formatDisplayValues(coupon);
+                const dateStr = new Date(coupon.valid_until).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
                 
-                $.ajax({
-                    url: 'admin_discounts.php',
-                    type: 'POST',
-                    data: formData,
-                    dataType: 'json',
-                    success: function(response) {
-                        if (response.success) {
-                            showToast(response.message, false);
-                            closeModal('couponModal');
-                            setTimeout(() => window.location.reload(), 1500);
-                        } else {
-                            showToast(response.error, true);
+                html += `
+                <div class="coupon-ticket ${isActive ? 'coupon-active' : 'coupon-inactive'} group" onclick="showUpdateModal(${coupon.coupon_id}, '${escapedCode}')">
+                    <div class="flex-1 p-5 flex flex-col justify-between">
+                        <div>
+                            <div class="flex justify-between items-start mb-2">
+                                <span class="px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide ${isActive ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : 'bg-slate-100 text-slate-500'}">
+                                    ${coupon.status}
+                                </span>
+                                <span class="text-xs font-semibold text-slate-400 bg-slate-50 px-2 py-1 rounded-lg">
+                                    <i class="fas fa-crosshairs text-[10px] mr-1"></i> ${target}
+                                </span>
+                            </div>
+                            <h3 class="text-3xl font-black text-apple-900 mt-3 tracking-tight">${valText} <span class="text-lg font-bold text-slate-400">OFF</span></h3>
+                            <p class="text-sm font-medium text-slate-500 mt-1">Min. Order: ₹${parseFloat(coupon.min_order_amount).toLocaleString()}</p>
+                        </div>
+                        <div class="mt-6 flex gap-4 text-xs font-medium text-slate-400">
+                            <div><i class="fas fa-users mr-1"></i> ${usesText}</div>
+                            <div><i class="far fa-clock mr-1"></i> Exp: ${dateStr}</div>
+                        </div>
+                    </div>
+                    <div class="coupon-divider"></div>
+                    <div class="w-24 sm:w-32 bg-slate-50/50 flex flex-col items-center justify-center p-3 transition-colors hover:bg-slate-100/70" onclick="copyCode(event, '${escapedCode}', this)">
+                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1 text-center">Promo Code</p>
+                        <div class="font-mono text-lg font-black text-indigo-600 text-center break-all leading-tight code-text transition-all">${coupon.coupon_code}</div>
+                        <div class="text-[10px] text-slate-400 font-medium mt-3 flex items-center justify-center gap-1">
+                            <i class="far fa-copy"></i> Click to copy
+                        </div>
+                    </div>
+                </div>`;
+            });
+            html += '</div>';
+            container.innerHTML = html;
+        }
+
+        function renderTable(container, data) {
+            let html = `
+            <div class="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left apple-table">
+                        <thead>
+                            <tr class="bg-slate-50/50">
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</th>
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Promo Code</th>
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Discount</th>
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Target</th>
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Uses</th>
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Valid Until</th>
+                                <th class="py-4 px-6 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="text-sm font-medium text-slate-600">`;
+            
+            data.forEach(coupon => {
+                const { target, isActive, valText, usesText, escapedCode } = formatDisplayValues(coupon);
+                const dateStr = new Date(coupon.valid_until).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
+                
+                html += `
+                <tr class="hover:bg-slate-50 transition-colors">
+                    <td class="py-4 px-6">
+                        <span class="px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide ${isActive ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'}">${coupon.status}</span>
+                    </td>
+                    <td class="py-4 px-6">
+                        <span class="font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-1 rounded cursor-pointer hover:bg-indigo-100 transition-colors" onclick="copyCodeTable(event, '${escapedCode}', this)" title="Click to copy">${coupon.coupon_code}</span>
+                    </td>
+                    <td class="py-4 px-6">
+                        <span class="font-black text-apple-900">${valText}</span>
+                        <div class="text-xs text-slate-400">Min: ₹${parseFloat(coupon.min_order_amount).toLocaleString()}</div>
+                    </td>
+                    <td class="py-4 px-6 text-xs">${target}</td>
+                    <td class="py-4 px-6 text-xs">${usesText}</td>
+                    <td class="py-4 px-6 text-xs">${dateStr}</td>
+                    <td class="py-4 px-6 text-right">
+                        <button class="w-8 h-8 rounded-full bg-slate-100 text-apple-blue hover:bg-apple-blue hover:text-white transition-colors mr-1" onclick="showUpdateModal(${coupon.coupon_id}, '${escapedCode}')"><i class="fas fa-pencil-alt text-xs"></i></button>
+                        <button class="w-8 h-8 rounded-full bg-slate-100 text-rose-500 hover:bg-rose-500 hover:text-white transition-colors" onclick="promptDelete(${coupon.coupon_id}, '${escapedCode}')"><i class="fas fa-trash text-xs"></i></button>
+                    </td>
+                </tr>`;
+            });
+            html += `</tbody></table></div></div>`;
+            container.innerHTML = html;
+        }
+
+        function updatePagination() {
+            const totalItems = filteredCoupons.length;
+            const totalPages = Math.ceil(totalItems / itemsPerPage);
+            
+            const startIdx = totalItems === 0 ? 0 : ((currentPage - 1) * itemsPerPage) + 1;
+            const endIdx = Math.min(currentPage * itemsPerPage, totalItems);
+            
+            document.getElementById('paginationInfo').innerText = `Showing ${startIdx} to ${endIdx} of ${totalItems} coupons`;
+            
+            const controls = document.getElementById('paginationControls');
+            let btnHtml = '';
+            
+            if (totalPages > 1) {
+                btnHtml += `<button class="px-4 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors shadow-sm ${currentPage === 1 ? 'opacity-50 cursor-not-allowed' : ''}" onclick="goToPage(${currentPage - 1})" ${currentPage === 1 ? 'disabled' : ''}>Previous</button>`;
+                btnHtml += `<button class="px-4 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition-colors shadow-sm ${currentPage === totalPages ? 'opacity-50 cursor-not-allowed' : ''}" onclick="goToPage(${currentPage + 1})" ${currentPage === totalPages ? 'disabled' : ''}>Next</button>`;
+            }
+            controls.innerHTML = btnHtml;
+        }
+
+        function goToPage(page) {
+            const totalPages = Math.ceil(filteredCoupons.length / itemsPerPage);
+            if (page >= 1 && page <= totalPages) {
+                currentPage = page;
+                renderPage();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        }
+
+        // --- Copy to Clipboard ---
+        function copyCode(e, code, btnEl) {
+            e.stopPropagation(); 
+            navigator.clipboard.writeText(code).then(() => {
+                const codeDiv = btnEl.querySelector('.code-text');
+                const originalText = codeDiv.innerHTML;
+                codeDiv.innerHTML = '<span class="text-emerald-500 flex items-center justify-center gap-1 text-base"><i class="fas fa-check-circle"></i> Copied</span>';
+                setTimeout(() => { codeDiv.innerHTML = originalText; }, 1500);
+            });
+        }
+        function copyCodeTable(e, code, spanEl) {
+            e.stopPropagation();
+            navigator.clipboard.writeText(code).then(() => {
+                const originalText = spanEl.innerText;
+                spanEl.innerHTML = '<i class="fas fa-check"></i> Copied';
+                spanEl.classList.replace('text-indigo-600', 'text-emerald-600');
+                spanEl.classList.replace('bg-indigo-50', 'bg-emerald-50');
+                setTimeout(() => { 
+                    spanEl.innerText = originalText; 
+                    spanEl.classList.replace('text-emerald-600', 'text-indigo-600');
+                    spanEl.classList.replace('bg-emerald-50', 'bg-indigo-50');
+                }, 1500);
+            });
+        }
+
+        // --- Search Logic ---
+        function setupSearch() {
+            const input = document.getElementById('searchInput');
+            const dropdown = document.getElementById('searchSuggestions');
+
+            input.addEventListener('input', (e) => {
+                const term = e.target.value.toLowerCase().trim();
+                
+                if (term === '') {
+                    filteredCoupons = [...allCoupons];
+                    dropdown.classList.remove('opacity-100', 'visible');
+                    dropdown.classList.add('opacity-0', 'invisible');
+                } else {
+                    // Filter logic
+                    filteredCoupons = allCoupons.filter(c => 
+                        c.coupon_code.toLowerCase().includes(term) ||
+                        c.status.toLowerCase().includes(term) ||
+                        c.discount_type.toLowerCase().includes(term)
+                    );
+                    
+                    // Show suggestions
+                    let limit = Math.min(filteredCoupons.length, 5);
+                    if (limit > 0) {
+                        let html = '<div class="p-2 flex flex-col gap-1">';
+                        for(let i=0; i<limit; i++) {
+                            const c = filteredCoupons[i];
+                            html += `
+                            <div class="flex items-center justify-between p-3 hover:bg-slate-50 rounded-xl cursor-pointer transition-colors" onclick="selectSuggestion('${c.coupon_code}')">
+                                <div>
+                                    <div class="font-mono font-bold text-indigo-600 text-sm">${c.coupon_code}</div>
+                                    <div class="text-[10px] text-slate-400 font-medium uppercase tracking-wider">${c.discount_type} - ${c.status}</div>
+                                </div>
+                                <i class="fas fa-arrow-right text-slate-300 text-xs"></i>
+                            </div>`;
                         }
-                    },
-                    error: (xhr) => showToast(xhr.responseJSON?.error || 'An unknown error occurred.', true),
-                    complete: () => {
-                        // Reset button text based on action
-                        const action = $('#formAction').val();
-                        if (action === 'add_coupon') {
-                            submitBtn.prop('disabled', false).html('<i class="fas fa-plus"></i> Add Coupon');
-                        } else {
-                            submitBtn.prop('disabled', false).html('<i class="fas fa-save"></i> Update Coupon');
-                        }
+                        html += '</div>';
+                        dropdown.innerHTML = html;
+                        dropdown.classList.remove('opacity-0', 'invisible');
+                        dropdown.classList.add('opacity-100', 'visible');
+                    } else {
+                        dropdown.innerHTML = '<div class="p-4 text-center text-sm text-slate-400 font-medium">No coupons found</div>';
+                        dropdown.classList.remove('opacity-0', 'invisible');
+                        dropdown.classList.add('opacity-100', 'visible');
                     }
-                });
+                }
+                currentPage = 1;
+                renderPage();
             });
 
-            // --- Delete Modal Confirmation ---
-            $('#modalConfirmDeleteBtn').on('click', function() {
-                if (couponIdToDelete) {
-                    $.ajax({
-                        url: 'admin_discounts.php',
-                        type: 'POST',
-                        data: { 
-                            action: 'delete_coupon', 
-                            id: couponIdToDelete,
-                            csrf_token: '<?php echo $_SESSION['csrf_token']; ?>'
-                        },
-                        dataType: 'json',
-                        success: function(response) {
-                            if (response.success) {
-                                showToast(response.message, false);
-                                closeModal('deleteModal');
-                                setTimeout(() => window.location.reload(), 1500);
-                            } else {
-                                showToast(response.error, true);
-                            }
-                        },
-                        error: () => showToast('An unknown error occurred.', true)
-                    });
+            // Close dropdown on outside click
+            document.addEventListener('click', (e) => {
+                if (!document.getElementById('searchContainer').contains(e.target)) {
+                    dropdown.classList.remove('opacity-100', 'visible');
+                    dropdown.classList.add('opacity-0', 'invisible');
                 }
             });
-
-            // --- Activate/Deactivate Modals ---
-            $('#modalConfirmActivateBtn').on('click', function() {
-                sendBulkAction('activate_all', 'activateModal');
-            });
-            $('#modalConfirmDeactivateBtn').on('click', function() {
-                sendBulkAction('deactivate_all', 'deactivateModal');
-            });
-        });
-
-        // --- Helper Function for Bulk Actions ---
-        function sendBulkAction(action, modalId) {
-            $.ajax({
-                url: 'admin_discounts.php',
-                type: 'POST',
-                data: { 
-                    action: action, 
-                    csrf_token: '<?php echo $_SESSION['csrf_token']; ?>'
-                },
-                dataType: 'json',
-                success: function(response) {
-                    if (response.success) {
-                        showToast(response.message, false);
-                        closeModal(modalId);
-                        setTimeout(() => window.location.reload(), 1500);
-                    } else {
-                        showToast(response.error, true);
-                    }
-                },
-                error: () => showToast('An unknown error occurred.', true)
-            });
         }
-        
-        // --- Modal Opening Functions ---
+        function selectSuggestion(code) {
+            document.getElementById('searchInput').value = code;
+            document.getElementById('searchInput').dispatchEvent(new Event('input'));
+            document.getElementById('searchSuggestions').classList.remove('opacity-100', 'visible');
+            document.getElementById('searchSuggestions').classList.add('opacity-0', 'invisible');
+        }
+
+        // --- Modal Handlers ---
+        function showModal(id) {
+            document.getElementById(id).classList.add('active');
+            if(id === 'couponModal') document.body.style.overflow = 'hidden';
+        }
+        function closeModal(id) {
+            document.getElementById(id).classList.remove('active');
+            if(id === 'couponModal') document.body.style.overflow = '';
+        }
+
+        // --- Form Resets ---
         function showAddModal() {
-            resetModalForm();
-            $('#modalTitle').text('Add New Coupon');
-            $('#formAction').val('add_coupon');
-            $('#modalSubmitBtn').html('<i class="fas fa-plus"></i> Add Coupon').removeClass('admin-btn-yellow').addClass('admin-btn-green');
-            $('#modalHeader .icon').removeClass('update').addClass('add').css('--brand-primary-light', 'var(--brand-green-light)').css('color', 'var(--brand-green)');
-            initializeModalSelect2();
+            document.getElementById('couponForm').reset();
+            document.getElementById('formAction').value = 'add_coupon';
+            document.getElementById('modalTitle').innerText = 'Create New Ticket';
+            document.getElementById('modalIcon').className = 'w-12 h-12 rounded-xl bg-indigo-100 text-indigo-500 flex items-center justify-center text-xl shadow-inner';
+            document.getElementById('modalIcon').innerHTML = '<i class="fas fa-ticket-alt"></i>';
+            document.getElementById('modalSubmitBtn').innerHTML = '<i class="fas fa-plus mr-2"></i> Create Ticket';
+            
+            document.getElementById('modalDeleteBtn').classList.add('hidden');
+            document.getElementById('modalDeleteBtn').onclick = null;
+            
             showModal('couponModal');
         }
 
-        function showUpdateModal(id) {
-            resetModalForm();
-            $('#modalTitle').text('Update Coupon');
-            $('#formAction').val('update_coupon');
-            $('#coupon_id').val(id);
-            $('#modalSubmitBtn').html('<i class="fas fa-save"></i> Update Coupon').removeClass('admin-btn-green').addClass('admin-btn-yellow');
-            $('#modalHeader .icon').removeClass('add').addClass('update').css('--brand-primary-light', 'var(--brand-primary-light)').css('color', 'var(--brand-primary)');
-            
-            // Fetch data
-            $.ajax({
-                url: `admin_discounts.php?action=get_details&id=${id}`,
-                type: 'GET',
-                dataType: 'json',
-                success: function(data) {
-                    if (data) {
-                        $('#coupon_code').val(data.coupon_code);
-                        $('#discount_type').val(data.discount_type);
-                        $('#discount_value').val(data.discount_value);
-                        $('#valid_from').val(data.valid_from);
-                        $('#valid_until').val(data.valid_until);
-                        $('#status').val(data.status);
-                        $('#max_uses').val(data.max_uses);
-                        $('#min_order_amount').val(data.min_order_amount);
-                        
-                        // Set the device_id
-                        $('#device_id').val(data.device_id || ""); // Use "" for NULL/Global
-                        
-                        initializeModalSelect2();
-                        showModal('couponModal');
-                    } else {
-                        showToast('Error: Could not find coupon data.', true);
-                    }
-                },
-                error: () => showToast('Error fetching coupon data.', true)
-            });
-        }
-        
-        function showDeleteModal(id, name) {
-            couponIdToDelete = id;
-            $('#deleteModalText').text(`Are you sure you want to delete the coupon "${name}"? This action cannot be undone.`);
-            showModal('deleteModal');
-        }
-        function showActivateModal() { showModal('activateModal'); }
-        function showDeactivateModal() { showModal('deactivateModal'); }
-        
-        // --- Modal Form Logic ---
-        function initializeModalSelect2() {
-            // Destroy existing instances if they exist
-            if ($('#device_id').data('select2')) $('#device_id').select2('destroy');
+        function showUpdateModal(id, code) {
+            document.getElementById('couponForm').reset();
+            document.getElementById('formAction').value = 'update_coupon';
+            document.getElementById('coupon_id').value = id;
+            document.getElementById('modalTitle').innerText = 'Edit Ticket';
+            document.getElementById('modalIcon').className = 'w-12 h-12 rounded-xl bg-apple-blue_light text-apple-blue flex items-center justify-center text-xl shadow-inner';
+            document.getElementById('modalIcon').innerHTML = '<i class="fas fa-pencil-alt"></i>';
+            document.getElementById('modalSubmitBtn').innerHTML = '<i class="fas fa-save mr-2"></i> Update Ticket';
 
-            // Initialize
-            $('#device_id').select2({ 
-                theme: "default", 
-                width: '100%', 
-                dropdownParent: $('#couponModal') 
-            });
-        }
-        
-        function resetModalForm() {
-            $('#couponForm')[0].reset();
-            $('#device_id').val("").trigger('change'); // Reset Select2 to "Global"
-        }
+            const deleteBtn = document.getElementById('modalDeleteBtn');
+            deleteBtn.classList.remove('hidden');
+            deleteBtn.onclick = function() {
+                closeModal('couponModal');
+                setTimeout(() => promptDelete(id, code), 300);
+            };
 
-        /**
-         * Shows a toast notification
-         */
-        function showToast(message, isError = false) {
-            const toast = document.getElementById('toastNotification');
-            const toastMessage = document.getElementById('toastMessage');
-            const toastIcon = document.getElementById('toastIcon');
-            
-            if (toastTimeout) clearTimeout(toastTimeout);
-
-            toastMessage.textContent = message;
-            toast.classList.remove('success', 'error');
-
-            if (isError) {
-                toast.classList.add('error');
-                toastIcon.className = 'fas fa-exclamation-circle';
+            const data = allCoupons.find(c => c.coupon_id == id);
+            if(data) {
+                document.getElementById('coupon_code').value = data.coupon_code;
+                document.getElementById('discount_type').value = data.discount_type;
+                document.getElementById('discount_value').value = data.discount_value;
+                document.getElementById('valid_from').value = data.valid_from;
+                document.getElementById('valid_until').value = data.valid_until;
+                document.getElementById('status').value = data.status;
+                document.getElementById('max_uses').value = data.max_uses;
+                document.getElementById('min_order_amount').value = data.min_order_amount;
+                document.getElementById('device_id').value = data.device_id || '';
+                showModal('couponModal');
             } else {
-                toast.classList.add('success');
-                toastIcon.className = 'fas fa-check-circle';
+                alert("Error loading data.");
             }
+        }
+
+        // --- Actions ---
+        function promptDelete(id, code) {
+            currentAction = { action: 'delete_coupon', id: id };
+            document.getElementById('confirmTitle').innerText = 'Delete Coupon';
+            document.getElementById('confirmMessage').innerHTML = `Are you sure you want to permanently delete the coupon <strong class="text-rose-500 font-mono">${code}</strong>?`;
             
-            toast.classList.add('show');
-            toastTimeout = setTimeout(() => {
-                toast.classList.remove('show');
-            }, 3000);
+            const icon = document.getElementById('confirmIcon');
+            icon.className = 'w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center text-3xl bg-rose-100 text-rose-500 shadow-inner';
+            icon.innerHTML = '<i class="fas fa-trash-alt"></i>';
+            
+            const btn = document.getElementById('confirmBtnAction');
+            btn.className = 'w-full py-3 rounded-xl font-bold text-white shadow-md transition-all active:scale-95 bg-rose-500 hover:bg-rose-600';
+            btn.onclick = executeAction;
+            
+            showModal('confirmModal');
+        }
+
+        function showActivateModal() {
+            currentAction = { action: 'activate_all' };
+            document.getElementById('confirmTitle').innerText = 'Activate All Coupons';
+            document.getElementById('confirmMessage').innerText = 'This will immediately set all unexpired coupons to Active status.';
+            
+            const icon = document.getElementById('confirmIcon');
+            icon.className = 'w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center text-3xl bg-emerald-100 text-emerald-500 shadow-inner';
+            icon.innerHTML = '<i class="fas fa-check-double"></i>';
+            
+            const btn = document.getElementById('confirmBtnAction');
+            btn.className = 'w-full py-3 rounded-xl font-bold text-white shadow-md transition-all active:scale-95 bg-emerald-500 hover:bg-emerald-600';
+            btn.onclick = executeAction;
+            
+            showModal('confirmModal');
+        }
+        
+        function showDeactivateModal() {
+            currentAction = { action: 'deactivate_all' };
+            document.getElementById('confirmTitle').innerText = 'Deactivate All Coupons';
+            document.getElementById('confirmMessage').innerText = 'This will instantly pause ALL coupons from being used.';
+            
+            const icon = document.getElementById('confirmIcon');
+            icon.className = 'w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center text-3xl bg-rose-100 text-rose-500 shadow-inner';
+            icon.innerHTML = '<i class="fas fa-ban"></i>';
+            
+            const btn = document.getElementById('confirmBtnAction');
+            btn.className = 'w-full py-3 rounded-xl font-bold text-white shadow-md transition-all active:scale-95 bg-rose-500 hover:bg-rose-600';
+            btn.onclick = executeAction;
+            
+            showModal('confirmModal');
+        }
+
+        function executeAction() {
+            if(!currentAction) return;
+            const btn = document.getElementById('confirmBtnAction');
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
+            btn.disabled = true;
+
+            const formData = new URLSearchParams();
+            formData.append('action', currentAction.action);
+            if(currentAction.id) formData.append('id', currentAction.id);
+            formData.append('csrf_token', '<?php echo $_SESSION['csrf_token']; ?>');
+
+            fetch('admin_discounts.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: formData.toString()
+            })
+            .then(res => res.json())
+            .then(data => {
+                if(data.success) {
+                    window.location.reload();
+                } else {
+                    alert('Error: ' + data.error);
+                }
+            })
+            .catch(() => alert('Request failed.'))
+            .finally(() => { btn.disabled = false; closeModal('confirmModal'); });
+        }
+
+        // --- Form Submission ---
+        document.getElementById('couponForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const btn = document.getElementById('modalSubmitBtn');
+            const originalHTML = btn.innerHTML;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> Saving...';
+            btn.disabled = true;
+
+            const formData = new URLSearchParams(new FormData(this));
+
+            fetch('admin_discounts.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: formData.toString()
+            })
+            .then(res => res.json())
+            .then(data => {
+                if(data.success) {
+                    closeModal('couponModal');
+                    if(document.getElementById('formAction').value === 'add_coupon') {
+                        triggerConfetti();
+                        setTimeout(() => window.location.reload(), 2000);
+                    } else {
+                        window.location.reload();
+                    }
+                } else {
+                    alert('Error: ' + data.error);
+                    btn.innerHTML = originalHTML;
+                    btn.disabled = false;
+                }
+            })
+            .catch(() => {
+                alert('Request failed.');
+                btn.innerHTML = originalHTML;
+                btn.disabled = false;
+            });
+        });
+
+        // --- Celebration Animation ---
+        function triggerConfetti() {
+            var duration = 2000;
+            var animationEnd = Date.now() + duration;
+            var defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 9999 };
+            function randomInRange(min, max) { return Math.random() * (max - min) + min; }
+            var interval = setInterval(function() {
+              var timeLeft = animationEnd - Date.now();
+              if (timeLeft <= 0) return clearInterval(interval);
+              var particleCount = 50 * (timeLeft / duration);
+              confetti(Object.assign({}, defaults, { particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } }));
+              confetti(Object.assign({}, defaults, { particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } }));
+            }, 250);
         }
     </script>
-
 </body>
 </html>
